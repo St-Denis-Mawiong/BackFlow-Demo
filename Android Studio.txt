@@ -226,9 +226,18 @@ class MainActivity : AppCompatActivity() {
                 reconnectReloadInProgress = true
                 pageLoadFailed = false
                 setRetryLoading(true)
-                animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).withEndAction {
-                    animate().scaleX(1f).scaleY(1f).setDuration(110).start()
-                }.start()
+                retryButton.animate()
+                    .scaleX(0.96f)
+                    .scaleY(0.96f)
+                    .setDuration(90)
+                    .withEndAction {
+                        retryButton.animate()
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .setDuration(110)
+                            .start()
+                    }
+                    .start()
                 webView.visibility = View.INVISIBLE
                 webView.loadUrl(schoolDeskUrl)
             }
