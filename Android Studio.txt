@@ -387,6 +387,8 @@ class MainActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             )
+            // Keep the original school splash above both WebView and offline UI.
+            splashOverlay.bringToFront()
 
             webView.settings.apply {
                 javaScriptEnabled = true
@@ -417,9 +419,7 @@ class MainActivity : AppCompatActivity() {
                         pageLoadFailed = true
                         reconnectReloadInProgress = false
                         setRetryLoading(false)
-                        hideSplashOverlay()
                         offlineOverlay.visibility = View.VISIBLE
-                        offlineOverlay.bringToFront()
                     }
                 }
 
@@ -472,27 +472,22 @@ class MainActivity : AppCompatActivity() {
                 ) {
                     super.onPageFinished(view, url)
 
-                    hideSplashOverlay()
+                    // Resolve the page state immediately; do not add another 1.2s
+                    // delay after the WebView has already finished loading.
+                    if (pageLoadFailed) return
 
-                    // Allow Android a moment to finish validating a newly available
-                    // connection before deciding whether a cached page is offline.
-                    webView.postDelayed({
-                        if (pageLoadFailed) return@postDelayed
-
-                        if (hasValidatedInternetConnection()) {
-                            reconnectReloadInProgress = false
-                            setRetryLoading(false)
-                            webView.visibility = View.VISIBLE
-                            offlineOverlay.visibility = View.GONE
-                        } else {
-                            pageLoadFailed = true
-                            reconnectReloadInProgress = false
-                            setRetryLoading(false)
-                            webView.visibility = View.INVISIBLE
-                            offlineOverlay.visibility = View.VISIBLE
-                            offlineOverlay.bringToFront()
-                        }
-                    }, 1200)
+                    if (hasValidatedInternetConnection()) {
+                        reconnectReloadInProgress = false
+                        setRetryLoading(false)
+                        webView.visibility = View.VISIBLE
+                        offlineOverlay.visibility = View.GONE
+                    } else {
+                        pageLoadFailed = true
+                        reconnectReloadInProgress = false
+                        setRetryLoading(false)
+                        webView.visibility = View.INVISIBLE
+                        offlineOverlay.visibility = View.VISIBLE
+                    }
                 }
             }
 
