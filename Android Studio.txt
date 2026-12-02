@@ -88,47 +88,39 @@ class MainActivity : AppCompatActivity() {
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            checkInternetConnection()
+            // Wait for onCapabilitiesChanged before treating the connection as usable.
         }
 
         override fun onCapabilitiesChanged(
             network: Network,
             networkCapabilities: NetworkCapabilities
         ) {
-            runOnUiThread {
-                applyInternetStatus(
-                    networkCapabilities.hasCapability(
-                        NetworkCapabilities.NET_CAPABILITY_INTERNET
-                    ) && networkCapabilities.hasCapability(
-                        NetworkCapabilities.NET_CAPABILITY_VALIDATED
-                    )
+            val hasInternet =
+                networkCapabilities.hasCapability(
+                    NetworkCapabilities.NET_CAPABILITY_INTERNET
+                ) && networkCapabilities.hasCapability(
+                    NetworkCapabilities.NET_CAPABILITY_VALIDATED
                 )
+
+            if (hasInternet) {
+                runOnUiThread {
+                    if (
+                        ::offlineOverlay.isInitialized &&
+                        ::webView.isInitialized &&
+                        offlineOverlay.visibility == View.VISIBLE &&
+                        !reconnectReloadInProgress
+                    ) {
+                        reconnectReloadInProgress = true
+                        pageLoadFailed = false
+                        webView.loadUrl(schoolDeskUrl)
+                    }
+                }
             }
         }
 
         override fun onLost(network: Network) {
-            checkInternetConnection()
-        }
-    }
-
-    private fun applyInternetStatus(hasInternet: Boolean) {
-        if (!::offlineOverlay.isInitialized || !::webView.isInitialized) return
-
-        if (hasInternet) {
-            // Keep the offline screen visible until the webpage actually loads.
-            if (
-                offlineOverlay.visibility == View.VISIBLE &&
-                !reconnectReloadInProgress
-            ) {
-                reconnectReloadInProgress = true
-                pageLoadFailed = false
-                webView.loadUrl(schoolDeskUrl)
-            }
-        } else {
-            pageLoadFailed = true
-            reconnectReloadInProgress = false
-            offlineOverlay.visibility = View.VISIBLE
-            offlineOverlay.bringToFront()
+            // A lost-network callback can arrive while Android is switching networks.
+            // The WebView main-frame request decides whether the page is actually offline.
         }
     }
 
@@ -363,9 +355,6 @@ class MainActivity : AppCompatActivity() {
                 )
             )
 
-            // Start monitoring before the first WebView request.
-            registerInternetMonitor()
-
             webView.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -383,7 +372,6 @@ class MainActivity : AppCompatActivity() {
                 ) {
                     super.onPageStarted(view, url, favicon)
                     pageLoadFailed = false
-                    checkInternetConnection()
                 }
 
                 override fun onReceivedError(
@@ -451,17 +439,21 @@ class MainActivity : AppCompatActivity() {
 
                     hideSplashOverlay()
 
-                    val hasInternet = hasValidatedInternetConnection()
-                    if (!pageLoadFailed && hasInternet) {
-                        reconnectReloadInProgress = false
-                        offlineOverlay.visibility = View.GONE
-                    } else {
-                        pageLoadFailed = true
-                        offlineOverlay.visibility = View.VISIBLE
-                        offlineOverlay.bringToFront()
-                    }
+                    // Allow Android a moment to finish validating a newly available
+                    // connection before deciding whether a cached page is offline.
+                    webView.postDelayed({
+                        if (pageLoadFailed) return@postDelayed
 
-                    checkInternetConnection()
+                        if (hasValidatedInternetConnection()) {
+                            reconnectReloadInProgress = false
+                            offlineOverlay.visibility = View.GONE
+                        } else {
+                            pageLoadFailed = true
+                            reconnectReloadInProgress = false
+                            offlineOverlay.visibility = View.VISIBLE
+                            offlineOverlay.bringToFront()
+                        }
+                    }, 1200)
                 }
             }
 
@@ -651,6 +643,9 @@ class MainActivity : AppCompatActivity() {
 
                 false
             }
+
+            // Register only after the WebView callbacks are ready.
+            registerInternetMonitor()
 
             webView.loadUrl(schoolDeskUrl)
             webView.postDelayed({
