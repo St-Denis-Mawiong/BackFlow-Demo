@@ -436,9 +436,7 @@ class MainActivity : AppCompatActivity() {
                         pageLoadFailed = true
                         reconnectReloadInProgress = false
                         setRetryLoading(false)
-                        hideSplashOverlay()
                         offlineOverlay.visibility = View.VISIBLE
-                        offlineOverlay.bringToFront()
                     }
                 }
 
