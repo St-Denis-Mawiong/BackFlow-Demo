@@ -132,8 +132,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkInternetConnection() {
-        if (!::connectivityManager.isInitialized) return
+    private fun hasValidatedInternetConnection(): Boolean {
+        if (!::connectivityManager.isInitialized) return false
 
         val activeNetwork = connectivityManager.activeNetwork
         val capabilities =
@@ -141,15 +141,16 @@ class MainActivity : AppCompatActivity() {
                 connectivityManager.getNetworkCapabilities(it)
             }
 
-        val hasInternet =
-            capabilities?.hasCapability(
-                NetworkCapabilities.NET_CAPABILITY_INTERNET
-            ) == true &&
-            capabilities.hasCapability(
-                NetworkCapabilities.NET_CAPABILITY_VALIDATED
-            )
+        return capabilities?.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_INTERNET
+        ) == true &&
+        capabilities.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_VALIDATED
+        )
+    }
 
-        applyInternetStatus(hasInternet)
+    private fun checkInternetConnection() {
+        applyInternetStatus(hasValidatedInternetConnection())
     }
 
     private fun registerInternetMonitor() {
@@ -437,13 +438,17 @@ class MainActivity : AppCompatActivity() {
                     super.onPageFinished(view, url)
 
                     hideSplashOverlay()
-                    if (!pageLoadFailed) {
+
+                    val hasInternet = hasValidatedInternetConnection()
+                    if (!pageLoadFailed && hasInternet) {
                         reconnectReloadInProgress = false
                         offlineOverlay.visibility = View.GONE
                     } else {
+                        pageLoadFailed = true
                         offlineOverlay.visibility = View.VISIBLE
                         offlineOverlay.bringToFront()
                     }
+
                     checkInternetConnection()
                 }
             }
