@@ -83,6 +83,7 @@ class MainActivity : AppCompatActivity() {
     private var networkCallbackRegistered = false
     private lateinit var offlineOverlay: FrameLayout
     private var pageLoadFailed = false
+    private var reconnectReloadInProgress = false
     private var lastBackPressed = 0L
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -114,17 +115,18 @@ class MainActivity : AppCompatActivity() {
         if (!::offlineOverlay.isInitialized || !::webView.isInitialized) return
 
         if (hasInternet) {
-            val wasOfflineScreenVisible =
-                offlineOverlay.visibility == View.VISIBLE
-
-            offlineOverlay.visibility = View.GONE
-
-            if (wasOfflineScreenVisible) {
+            // Keep the offline screen visible until the webpage actually loads.
+            if (
+                offlineOverlay.visibility == View.VISIBLE &&
+                !reconnectReloadInProgress
+            ) {
+                reconnectReloadInProgress = true
                 pageLoadFailed = false
-                webView.reload()
+                webView.loadUrl(schoolDeskUrl)
             }
         } else {
             pageLoadFailed = true
+            reconnectReloadInProgress = false
             offlineOverlay.visibility = View.VISIBLE
             offlineOverlay.bringToFront()
         }
@@ -221,9 +223,11 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#173B32"))
             setOnClickListener {
-                pageLoadFailed = false
+                // Do not hide the overlay here. Network monitoring will retry
+                // only when Android confirms that internet access is available.
+                reconnectReloadInProgress = false
                 registerInternetMonitor()
-            webView.loadUrl(schoolDeskUrl)
+                checkInternetConnection()
             }
         }
         content.addView(
@@ -377,6 +381,7 @@ class MainActivity : AppCompatActivity() {
                     super.onReceivedError(view, request, error)
                     if (request?.isForMainFrame == true) {
                         pageLoadFailed = true
+                        reconnectReloadInProgress = false
                         hideSplashOverlay()
                         offlineOverlay.visibility = View.VISIBLE
                         offlineOverlay.bringToFront()
@@ -394,6 +399,7 @@ class MainActivity : AppCompatActivity() {
                         (errorResponse?.statusCode ?: 200) >= 500
                     ) {
                         pageLoadFailed = true
+                        reconnectReloadInProgress = false
                         hideSplashOverlay()
                         offlineOverlay.visibility = View.VISIBLE
                         offlineOverlay.bringToFront()
@@ -431,10 +437,14 @@ class MainActivity : AppCompatActivity() {
                     super.onPageFinished(view, url)
 
                     hideSplashOverlay()
-                    checkInternetConnection()
                     if (!pageLoadFailed) {
+                        reconnectReloadInProgress = false
                         offlineOverlay.visibility = View.GONE
+                    } else {
+                        offlineOverlay.visibility = View.VISIBLE
+                        offlineOverlay.bringToFront()
                     }
+                    checkInternetConnection()
                 }
             }
 
