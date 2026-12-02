@@ -25,6 +25,11 @@ import android.webkit.WebChromeClient
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
 import android.app.AlertDialog
 import android.webkit.JavascriptInterface
 class MainActivity : AppCompatActivity() {
@@ -74,9 +79,97 @@ class MainActivity : AppCompatActivity() {
         }
 
     private lateinit var webView: WebView
+    private lateinit var connectivityManager: ConnectivityManager
+    private var networkCallbackRegistered = false
     private lateinit var offlineOverlay: FrameLayout
     private var pageLoadFailed = false
     private var lastBackPressed = 0L
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            checkInternetConnection()
+        }
+
+        override fun onCapabilitiesChanged(
+            network: Network,
+            networkCapabilities: NetworkCapabilities
+        ) {
+            runOnUiThread {
+                applyInternetStatus(
+                    networkCapabilities.hasCapability(
+                        NetworkCapabilities.NET_CAPABILITY_INTERNET
+                    ) && networkCapabilities.hasCapability(
+                        NetworkCapabilities.NET_CAPABILITY_VALIDATED
+                    )
+                )
+            }
+        }
+
+        override fun onLost(network: Network) {
+            checkInternetConnection()
+        }
+    }
+
+    private fun applyInternetStatus(hasInternet: Boolean) {
+        if (!::offlineOverlay.isInitialized || !::webView.isInitialized) return
+
+        if (hasInternet) {
+            val wasOfflineScreenVisible =
+                offlineOverlay.visibility == View.VISIBLE
+
+            offlineOverlay.visibility = View.GONE
+
+            if (wasOfflineScreenVisible) {
+                pageLoadFailed = false
+                webView.reload()
+            }
+        } else {
+            pageLoadFailed = true
+            offlineOverlay.visibility = View.VISIBLE
+            offlineOverlay.bringToFront()
+        }
+    }
+
+    private fun checkInternetConnection() {
+        if (!::connectivityManager.isInitialized) return
+
+        val activeNetwork = connectivityManager.activeNetwork
+        val capabilities =
+            activeNetwork?.let {
+                connectivityManager.getNetworkCapabilities(it)
+            }
+
+        val hasInternet =
+            capabilities?.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_INTERNET
+            ) == true &&
+            capabilities.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_VALIDATED
+            )
+
+        applyInternetStatus(hasInternet)
+    }
+
+    private fun registerInternetMonitor() {
+        connectivityManager =
+            getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                connectivityManager.registerDefaultNetworkCallback(networkCallback)
+            } else {
+                val request = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                connectivityManager.registerNetworkCallback(request, networkCallback)
+            }
+            networkCallbackRegistered = true
+        } catch (e: Exception) {
+            networkCallbackRegistered = false
+        }
+
+        checkInternetConnection()
+    }
 
     private var currentSchoolDeskPage = "dashboard"
     private val schoolDeskDetailParents = mutableMapOf<String, String>()
@@ -129,7 +222,8 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#173B32"))
             setOnClickListener {
                 pageLoadFailed = false
-                webView.loadUrl(schoolDeskUrl)
+                registerInternetMonitor()
+            webView.loadUrl(schoolDeskUrl)
             }
         }
         content.addView(
@@ -272,6 +366,7 @@ class MainActivity : AppCompatActivity() {
                 ) {
                     super.onPageStarted(view, url, favicon)
                     pageLoadFailed = false
+                    checkInternetConnection()
                 }
 
                 override fun onReceivedError(
@@ -336,6 +431,7 @@ class MainActivity : AppCompatActivity() {
                     super.onPageFinished(view, url)
 
                     hideSplashOverlay()
+                    checkInternetConnection()
                     if (!pageLoadFailed) {
                         offlineOverlay.visibility = View.GONE
                     }
@@ -684,5 +780,20 @@ return 'ready-for-page-back';
                 }
             )
         }
+    }
+
+    override fun onDestroy() {
+        if (
+            networkCallbackRegistered &&
+            ::connectivityManager.isInitialized
+        ) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback)
+            } catch (e: Exception) {
+                // Ignore if Android has already unregistered the callback.
+            }
+            networkCallbackRegistered = false
+        }
+        super.onDestroy()
     }
 }
