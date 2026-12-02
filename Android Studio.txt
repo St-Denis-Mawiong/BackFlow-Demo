@@ -150,12 +150,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkInternetConnection() {
-        applyInternetStatus(hasValidatedInternetConnection())
+        runOnUiThread {
+            applyInternetStatus(hasValidatedInternetConnection())
+        }
     }
 
     private fun registerInternetMonitor() {
         connectivityManager =
             getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+
+        if (networkCallbackRegistered) {
+            checkInternetConnection()
+            return
+        }
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -227,7 +234,6 @@ class MainActivity : AppCompatActivity() {
                 // Do not hide the overlay here. Network monitoring will retry
                 // only when Android confirms that internet access is available.
                 reconnectReloadInProgress = false
-                registerInternetMonitor()
                 checkInternetConnection()
             }
         }
@@ -354,6 +360,10 @@ class MainActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             )
+
+            // Start monitoring before the first WebView request.
+            registerInternetMonitor()
+
             webView.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
