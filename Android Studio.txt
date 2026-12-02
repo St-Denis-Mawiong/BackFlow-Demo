@@ -231,10 +231,12 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#173B32"))
             setOnClickListener {
-                // Do not hide the overlay here. Network monitoring will retry
-                // only when Android confirms that internet access is available.
-                reconnectReloadInProgress = false
-                checkInternetConnection()
+                // Make a real WebView request on every tap.
+                // The offline overlay stays visible until onPageFinished confirms
+                // both a successful page load and validated internet access.
+                reconnectReloadInProgress = true
+                pageLoadFailed = false
+                webView.loadUrl(schoolDeskUrl)
             }
         }
         content.addView(
