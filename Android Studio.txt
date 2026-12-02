@@ -141,20 +141,11 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun checkInternetConnection() {
-        runOnUiThread {
-            applyInternetStatus(hasValidatedInternetConnection())
-        }
-    }
-
     private fun registerInternetMonitor() {
         connectivityManager =
             getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
 
-        if (networkCallbackRegistered) {
-            checkInternetConnection()
-            return
-        }
+        if (networkCallbackRegistered) return
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -169,8 +160,6 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             networkCallbackRegistered = false
         }
-
-        checkInternetConnection()
     }
 
     private var currentSchoolDeskPage = "dashboard"
