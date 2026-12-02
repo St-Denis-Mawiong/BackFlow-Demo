@@ -74,6 +74,8 @@ class MainActivity : AppCompatActivity() {
         }
 
     private lateinit var webView: WebView
+    private lateinit var offlineOverlay: FrameLayout
+    private var pageLoadFailed = false
     private var lastBackPressed = 0L
 
     private var currentSchoolDeskPage = "dashboard"
@@ -81,6 +83,72 @@ class MainActivity : AppCompatActivity() {
 
     private val schoolDeskUrl =
         "https://st-denis-mawiong.github.io/StDenis-SchoolDesk/"
+
+    private fun createOfflineOverlay(): FrameLayout {
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#E8DDCA"))
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+        }
+        val content = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(32, 32, 32, 32)
+        }
+        val icon = TextView(this).apply {
+            text = "⌁"
+            textSize = 54f
+            setTextColor(Color.parseColor("#A88945"))
+            gravity = Gravity.CENTER
+        }
+        content.addView(icon)
+        val title = TextView(this).apply {
+            text = "You're Offline"
+            textSize = 24f
+            setTextColor(Color.parseColor("#173B32"))
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(0, 12, 0, 0)
+        }
+        content.addView(title)
+        val message = TextView(this).apply {
+            text = "SchoolDesk couldn't connect to the internet.\nPlease check your connection and try again."
+            textSize = 15f
+            setTextColor(Color.parseColor("#514B40"))
+            gravity = Gravity.CENTER
+            setLineSpacing(4f, 1f)
+            setPadding(0, 12, 0, 24)
+        }
+        content.addView(message)
+        val retryButton = android.widget.Button(this).apply {
+            text = "Try Again"
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#173B32"))
+            setOnClickListener {
+                pageLoadFailed = false
+                webView.loadUrl(schoolDeskUrl)
+            }
+        }
+        content.addView(
+            retryButton,
+            android.widget.LinearLayout.LayoutParams(
+                (220 * resources.displayMetrics.density).toInt(),
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        overlay.addView(
+            content,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER
+            )
+        )
+        return overlay
+    }
 
     private fun createSplashOverlay(): FrameLayout {
 
@@ -179,6 +247,14 @@ class MainActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             )
+            offlineOverlay = createOfflineOverlay()
+            rootLayout.addView(
+                offlineOverlay,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
             webView.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -189,6 +265,46 @@ class MainActivity : AppCompatActivity() {
             )
 
             webView.webViewClient = object : WebViewClient() {
+                override fun onPageStarted(
+                    view: WebView?,
+                    url: String?,
+                    favicon: android.graphics.Bitmap?
+                ) {
+                    super.onPageStarted(view, url, favicon)
+                    pageLoadFailed = false
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?,
+                    error: android.webkit.WebResourceError?
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) {
+                        pageLoadFailed = true
+                        hideSplashOverlay()
+                        offlineOverlay.visibility = View.VISIBLE
+                        offlineOverlay.bringToFront()
+                    }
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?,
+                    errorResponse: android.webkit.WebResourceResponse?
+                ) {
+                    super.onReceivedHttpError(view, request, errorResponse)
+                    if (
+                        request?.isForMainFrame == true &&
+                        (errorResponse?.statusCode ?: 200) >= 500
+                    ) {
+                        pageLoadFailed = true
+                        hideSplashOverlay()
+                        offlineOverlay.visibility = View.VISIBLE
+                        offlineOverlay.bringToFront()
+                    }
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: android.webkit.WebResourceRequest?
@@ -220,6 +336,9 @@ class MainActivity : AppCompatActivity() {
                     super.onPageFinished(view, url)
 
                     hideSplashOverlay()
+                    if (!pageLoadFailed) {
+                        offlineOverlay.visibility = View.GONE
+                    }
                 }
             }
 
