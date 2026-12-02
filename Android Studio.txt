@@ -82,6 +82,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var connectivityManager: ConnectivityManager
     private var networkCallbackRegistered = false
     private lateinit var offlineOverlay: FrameLayout
+    private lateinit var retryButton: android.widget.Button
+    private lateinit var retryProgressBar: android.widget.ProgressBar
     private var pageLoadFailed = false
     private var reconnectReloadInProgress = false
     private var lastBackPressed = 0L
@@ -168,6 +170,14 @@ class MainActivity : AppCompatActivity() {
     private val schoolDeskUrl =
         "https://st-denis-mawiong.github.io/StDenis-SchoolDesk/"
 
+    private fun setRetryLoading(loading: Boolean) {
+        if (!::retryButton.isInitialized || !::retryProgressBar.isInitialized) return
+        retryButton.isEnabled = !loading
+        retryButton.text = if (loading) "Connecting..." else "Try Again"
+        retryProgressBar.visibility = if (loading) View.VISIBLE else View.GONE
+        retryButton.alpha = if (loading) 0.75f else 1f
+    }
+
     private fun createOfflineOverlay(): FrameLayout {
         val overlay = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#E8DDCA"))
@@ -205,18 +215,21 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 12, 0, 24)
         }
         content.addView(message)
-        val retryButton = android.widget.Button(this).apply {
+        retryButton = android.widget.Button(this).apply {
             text = "Try Again"
             isAllCaps = false
             textSize = 16f
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#173B32"))
             setOnClickListener {
-                // Make a real WebView request on every tap.
-                // The offline overlay stays visible until onPageFinished confirms
-                // both a successful page load and validated internet access.
+                if (reconnectReloadInProgress) return@setOnClickListener
                 reconnectReloadInProgress = true
                 pageLoadFailed = false
+                setRetryLoading(true)
+                animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).withEndAction {
+                    animate().scaleX(1f).scaleY(1f).setDuration(110).start()
+                }.start()
+                webView.visibility = View.INVISIBLE
                 webView.loadUrl(schoolDeskUrl)
             }
         }
@@ -226,6 +239,24 @@ class MainActivity : AppCompatActivity() {
                 (220 * resources.displayMetrics.density).toInt(),
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
+        )
+        retryProgressBar = android.widget.ProgressBar(
+            this, null, android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(
+                Color.parseColor("#A88945")
+            )
+        }
+        content.addView(
+            retryProgressBar,
+            android.widget.LinearLayout.LayoutParams(
+                (220 * resources.displayMetrics.density).toInt(),
+                (4 * resources.displayMetrics.density).toInt()
+            ).apply {
+                topMargin = (16 * resources.displayMetrics.density).toInt()
+            }
         )
         overlay.addView(
             content,
@@ -325,8 +356,12 @@ class MainActivity : AppCompatActivity() {
             hideSplashOverlay()
         }, 2000)
         rootLayout.post {
-            webView = WebView(this)
+            webView = WebView(this).apply {
+                // Do not reveal cached dashboard content before connectivity is verified.
+                visibility = View.INVISIBLE
+            }
 
+            rootLayout.setBackgroundColor(Color.parseColor("#E8DDCA"))
             rootLayout.addView(
                 webView,
                 0,
@@ -372,6 +407,7 @@ class MainActivity : AppCompatActivity() {
                     if (request?.isForMainFrame == true) {
                         pageLoadFailed = true
                         reconnectReloadInProgress = false
+                        setRetryLoading(false)
                         hideSplashOverlay()
                         offlineOverlay.visibility = View.VISIBLE
                         offlineOverlay.bringToFront()
@@ -390,6 +426,7 @@ class MainActivity : AppCompatActivity() {
                     ) {
                         pageLoadFailed = true
                         reconnectReloadInProgress = false
+                        setRetryLoading(false)
                         hideSplashOverlay()
                         offlineOverlay.visibility = View.VISIBLE
                         offlineOverlay.bringToFront()
@@ -435,10 +472,14 @@ class MainActivity : AppCompatActivity() {
 
                         if (hasValidatedInternetConnection()) {
                             reconnectReloadInProgress = false
+                            setRetryLoading(false)
+                            webView.visibility = View.VISIBLE
                             offlineOverlay.visibility = View.GONE
                         } else {
                             pageLoadFailed = true
                             reconnectReloadInProgress = false
+                            setRetryLoading(false)
+                            webView.visibility = View.INVISIBLE
                             offlineOverlay.visibility = View.VISIBLE
                             offlineOverlay.bringToFront()
                         }
