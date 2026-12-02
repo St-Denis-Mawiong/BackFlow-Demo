@@ -1,0 +1,814 @@
+
+package com.stdenis.schooldesk
+
+import android.os.Bundle
+import android.graphics.Color
+import android.graphics.Typeface
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
+import android.view.MotionEvent
+import kotlin.math.abs
+import android.os.SystemClock
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.content.ActivityNotFoundException
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import android.view.View
+import android.webkit.WebChromeClient
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import android.app.AlertDialog
+import android.webkit.JavascriptInterface
+class MainActivity : AppCompatActivity() {
+    private inner class SchoolDeskBridge {
+
+        @JavascriptInterface
+        fun isNativeApp(): Boolean {
+            return true
+        }
+
+        @JavascriptInterface
+        fun onPageChanged(page: String, isDetail: Boolean) {
+            runOnUiThread {
+                if (page.isBlank()) return@runOnUiThread
+
+                if (isDetail && page != currentSchoolDeskPage) {
+                    schoolDeskDetailParents[page] = currentSchoolDeskPage
+                } else if (!isDetail) {
+                    schoolDeskDetailParents.clear()
+                }
+                Toast.makeText(this@MainActivity, "Page: $page", Toast.LENGTH_SHORT).show()
+                currentSchoolDeskPage = page
+            }
+        }
+    }
+
+    private var filePathCallback: android.webkit.ValueCallback<Array<Uri>>? = null
+
+    private val filePickerLauncher =
+        registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+            val callback = filePathCallback
+            filePathCallback = null
+
+            if (result.resultCode == Activity.RESULT_OK) {
+                val data = result.data
+                val selectedUri = data?.data
+                if (selectedUri != null) {
+                    callback?.onReceiveValue(arrayOf(selectedUri))
+                } else {
+                    callback?.onReceiveValue(null)
+                }
+            } else {
+                callback?.onReceiveValue(null)
+            }
+        }
+
+    private lateinit var webView: WebView
+    private lateinit var connectivityManager: ConnectivityManager
+    private var networkCallbackRegistered = false
+    private lateinit var offlineOverlay: FrameLayout
+    private var pageLoadFailed = false
+    private var reconnectReloadInProgress = false
+    private var lastBackPressed = 0L
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            checkInternetConnection()
+        }
+
+        override fun onCapabilitiesChanged(
+            network: Network,
+            networkCapabilities: NetworkCapabilities
+        ) {
+            runOnUiThread {
+                applyInternetStatus(
+                    networkCapabilities.hasCapability(
+                        NetworkCapabilities.NET_CAPABILITY_INTERNET
+                    ) && networkCapabilities.hasCapability(
+                        NetworkCapabilities.NET_CAPABILITY_VALIDATED
+                    )
+                )
+            }
+        }
+
+        override fun onLost(network: Network) {
+            checkInternetConnection()
+        }
+    }
+
+    private fun applyInternetStatus(hasInternet: Boolean) {
+        if (!::offlineOverlay.isInitialized || !::webView.isInitialized) return
+
+        if (hasInternet) {
+            // Keep the offline screen visible until the webpage actually loads.
+            if (
+                offlineOverlay.visibility == View.VISIBLE &&
+                !reconnectReloadInProgress
+            ) {
+                reconnectReloadInProgress = true
+                pageLoadFailed = false
+                webView.loadUrl(schoolDeskUrl)
+            }
+        } else {
+            pageLoadFailed = true
+            reconnectReloadInProgress = false
+            offlineOverlay.visibility = View.VISIBLE
+            offlineOverlay.bringToFront()
+        }
+    }
+
+    private fun hasValidatedInternetConnection(): Boolean {
+        if (!::connectivityManager.isInitialized) return false
+
+        val activeNetwork = connectivityManager.activeNetwork
+        val capabilities =
+            activeNetwork?.let {
+                connectivityManager.getNetworkCapabilities(it)
+            }
+
+        return capabilities?.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_INTERNET
+        ) == true &&
+        capabilities.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_VALIDATED
+        )
+    }
+
+    private fun checkInternetConnection() {
+        applyInternetStatus(hasValidatedInternetConnection())
+    }
+
+    private fun registerInternetMonitor() {
+        connectivityManager =
+            getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                connectivityManager.registerDefaultNetworkCallback(networkCallback)
+            } else {
+                val request = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                connectivityManager.registerNetworkCallback(request, networkCallback)
+            }
+            networkCallbackRegistered = true
+        } catch (e: Exception) {
+            networkCallbackRegistered = false
+        }
+
+        checkInternetConnection()
+    }
+
+    private var currentSchoolDeskPage = "dashboard"
+    private val schoolDeskDetailParents = mutableMapOf<String, String>()
+
+    private val schoolDeskUrl =
+        "https://st-denis-mawiong.github.io/StDenis-SchoolDesk/"
+
+    private fun createOfflineOverlay(): FrameLayout {
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#E8DDCA"))
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+        }
+        val content = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(32, 32, 32, 32)
+        }
+        val icon = TextView(this).apply {
+            text = "⌁"
+            textSize = 54f
+            setTextColor(Color.parseColor("#A88945"))
+            gravity = Gravity.CENTER
+        }
+        content.addView(icon)
+        val title = TextView(this).apply {
+            text = "You're Offline"
+            textSize = 24f
+            setTextColor(Color.parseColor("#173B32"))
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(0, 12, 0, 0)
+        }
+        content.addView(title)
+        val message = TextView(this).apply {
+            text = "SchoolDesk couldn't connect to the internet.\nPlease check your connection and try again."
+            textSize = 15f
+            setTextColor(Color.parseColor("#514B40"))
+            gravity = Gravity.CENTER
+            setLineSpacing(4f, 1f)
+            setPadding(0, 12, 0, 24)
+        }
+        content.addView(message)
+        val retryButton = android.widget.Button(this).apply {
+            text = "Try Again"
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#173B32"))
+            setOnClickListener {
+                // Do not hide the overlay here. Network monitoring will retry
+                // only when Android confirms that internet access is available.
+                reconnectReloadInProgress = false
+                registerInternetMonitor()
+                checkInternetConnection()
+            }
+        }
+        content.addView(
+            retryButton,
+            android.widget.LinearLayout.LayoutParams(
+                (220 * resources.displayMetrics.density).toInt(),
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        overlay.addView(
+            content,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER
+            )
+        )
+        return overlay
+    }
+
+    private fun createSplashOverlay(): FrameLayout {
+
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#E8DDCA"))
+        }
+
+        // School logo
+        val logo = ImageView(this).apply {
+            setImageResource(com.stdenis.schooldesk.R.drawable.school_logo_splash)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+
+        val logoParams = FrameLayout.LayoutParams(
+            (300 * resources.displayMetrics.density).toInt(),
+            (300 * resources.displayMetrics.density).toInt(),
+            Gravity.CENTER
+        )
+
+        overlay.addView(logo, logoParams)
+
+        // DM Creative Works branding
+        val branding = TextView(this).apply {
+            text = "POWERED BY DM CREATIVE WORKS"
+            setTextColor(Color.parseColor("#A88945"))
+            textSize = 12f
+            typeface = Typeface.create(
+                "sans-serif",
+                Typeface.BOLD
+            )
+            gravity = Gravity.CENTER
+            letterSpacing = 0.12f
+        }
+
+        val brandingParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM
+        ).apply {
+            bottomMargin =
+                (32 * resources.displayMetrics.density).toInt()
+            leftMargin = (12 * resources.displayMetrics.density).toInt()
+            rightMargin = (12 * resources.displayMetrics.density).toInt()
+        }
+
+        overlay.addView(branding, brandingParams)
+
+        return overlay
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
+        super.onCreate(savedInstanceState)
+
+        window.decorView.systemUiVisibility =
+            (View.SYSTEM_UI_FLAG_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+        val rootLayout = FrameLayout(this)
+        val splashOverlay = createSplashOverlay()
+        var splashHideStarted = false
+
+        fun hideSplashOverlay() {
+            if (splashHideStarted) return
+
+            splashHideStarted = true
+
+            splashOverlay.animate()
+                .alpha(0f)
+                .setDuration(200)
+                .withEndAction {
+                    rootLayout.removeView(splashOverlay)
+                }
+                .start()
+        }
+        rootLayout.addView(
+            splashOverlay,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        setContentView(rootLayout)
+        rootLayout.postDelayed({
+            hideSplashOverlay()
+        }, 2000)
+        rootLayout.post {
+            webView = WebView(this)
+
+            rootLayout.addView(
+                webView,
+                0,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            offlineOverlay = createOfflineOverlay()
+            rootLayout.addView(
+                offlineOverlay,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            webView.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+            }
+            webView.addJavascriptInterface(
+                SchoolDeskBridge(),
+                "SchoolDeskAndroid"
+            )
+
+            webView.webViewClient = object : WebViewClient() {
+                override fun onPageStarted(
+                    view: WebView?,
+                    url: String?,
+                    favicon: android.graphics.Bitmap?
+                ) {
+                    super.onPageStarted(view, url, favicon)
+                    pageLoadFailed = false
+                    checkInternetConnection()
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?,
+                    error: android.webkit.WebResourceError?
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) {
+                        pageLoadFailed = true
+                        reconnectReloadInProgress = false
+                        hideSplashOverlay()
+                        offlineOverlay.visibility = View.VISIBLE
+                        offlineOverlay.bringToFront()
+                    }
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?,
+                    errorResponse: android.webkit.WebResourceResponse?
+                ) {
+                    super.onReceivedHttpError(view, request, errorResponse)
+                    if (
+                        request?.isForMainFrame == true &&
+                        (errorResponse?.statusCode ?: 200) >= 500
+                    ) {
+                        pageLoadFailed = true
+                        reconnectReloadInProgress = false
+                        hideSplashOverlay()
+                        offlineOverlay.visibility = View.VISIBLE
+                        offlineOverlay.bringToFront()
+                    }
+                }
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?
+                ): Boolean {
+                    val url = request?.url ?: return false
+
+                    if (url.scheme.equals("tel", ignoreCase = true)) {
+                        return try {
+                            val intent = Intent(Intent.ACTION_DIAL, url)
+                            startActivity(intent)
+                            true
+                        } catch (e: ActivityNotFoundException) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "No phone dialer is available",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            true
+                        }
+                    }
+
+                    return false
+                }
+
+                override fun onPageFinished(
+                    view: WebView?,
+                    url: String?
+                ) {
+                    super.onPageFinished(view, url)
+
+                    hideSplashOverlay()
+
+                    val hasInternet = hasValidatedInternetConnection()
+                    if (!pageLoadFailed && hasInternet) {
+                        reconnectReloadInProgress = false
+                        offlineOverlay.visibility = View.GONE
+                    } else {
+                        pageLoadFailed = true
+                        offlineOverlay.visibility = View.VISIBLE
+                        offlineOverlay.bringToFront()
+                    }
+
+                    checkInternetConnection()
+                }
+            }
+
+            webView.webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    callback: android.webkit.ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    filePathCallback?.onReceiveValue(null)
+                    filePathCallback = callback
+
+                    val intent = fileChooserParams?.createIntent()
+                        ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                            type = "*/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                        }
+
+                    return try {
+                        filePickerLauncher.launch(intent)
+                        true
+                    } catch (e: Exception) {
+                        filePathCallback?.onReceiveValue(null)
+                        filePathCallback = null
+                        false
+                    }
+                }
+            }
+
+            var swipeStartX = 0f
+            var swipeStartY = 0f
+            var drawerWidth = 0f
+            var isDraggingDrawer = false
+            var drawerWasOpen = false
+
+            val swipeThreshold = 72 * resources.displayMetrics.density
+            val leftEdgeWidth = resources.displayMetrics.widthPixels / 4f
+
+            webView.setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        swipeStartX = event.x
+                        swipeStartY = event.y
+                        isDraggingDrawer = false
+
+                        webView.evaluateJavascript(
+                            """
+                (function() {
+                    return document.body.classList.contains('mobile-nav-open');
+                })();
+                """.trimIndent()
+                        ) { result ->
+                            drawerWasOpen = result == "true"
+                        }
+                    }
+
+                    MotionEvent.ACTION_MOVE -> {
+                        val deltaX = event.x - swipeStartX
+                        val deltaY = event.y - swipeStartY
+
+                        val isHorizontalSwipe =
+                            abs(deltaX) > 12 * resources.displayMetrics.density &&
+                                    abs(deltaX) > abs(deltaY) * 1.3f
+
+                        if (
+                            isHorizontalSwipe &&
+                            !isDraggingDrawer &&
+                            (
+                                    (deltaX > 0 && swipeStartX <= leftEdgeWidth && !drawerWasOpen) ||
+                                            (deltaX < 0 && drawerWasOpen)
+                                    )
+                        ) {
+                            isDraggingDrawer = true
+                        }
+
+                        if (isDraggingDrawer) {
+                            val startX = swipeStartX / resources.displayMetrics.density
+                            val moveX = deltaX / resources.displayMetrics.density
+                            val edge = leftEdgeWidth / resources.displayMetrics.density
+                            val wasOpen = drawerWasOpen
+
+                            webView.evaluateJavascript(
+                                """
+                    (function() {
+                        const drawer = document.querySelector('aside');
+                        if (!drawer) return;
+
+                        drawer.style.transition = 'none';
+
+                        if (!$wasOpen) {
+                            if (typeof openSchoolDeskDrawer === 'function') {
+                                openSchoolDeskDrawer();
+                            }
+
+                            const width = drawer.offsetWidth;
+                            const position = Math.max(
+                                -width * 1.1,
+                                Math.min(0, -width * 1.1 + $moveX)
+                            );
+
+                            drawer.style.transform =
+                                'translateX(' + position + 'px)';
+                        } else {
+                            const width = drawer.offsetWidth;
+                            const position = Math.max(
+                                -width * 1.1,
+                                Math.min(0, $moveX)
+                            );
+
+                            drawer.style.transform =
+                                'translateX(' + position + 'px)';
+                        }
+                    })();
+                    """.trimIndent(),
+                                null
+                            )
+                        }
+                    }
+
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (isDraggingDrawer) {
+                            val deltaX = event.x - swipeStartX
+                            val shouldOpen = !drawerWasOpen &&
+                                    deltaX > swipeThreshold
+                            val shouldClose = drawerWasOpen &&
+                                    deltaX < -swipeThreshold
+
+                            val wasOpen = drawerWasOpen
+
+                            webView.evaluateJavascript(
+                                """
+                    (function() {
+                        const drawer = document.querySelector('aside');
+                        if (!drawer) return;
+
+                        drawer.style.transition =
+                            'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)';
+
+                        if ($shouldOpen) {
+                            drawer.style.transform = '';
+                            setTimeout(function() {
+                                drawer.style.transition = '';
+                            }, 350);
+                        } else if ($shouldClose) {
+                            drawer.style.transform = 'translateX(-110%)';
+
+                            setTimeout(function() {
+                                if (typeof closeSchoolDeskDrawer === 'function') {
+                                    closeSchoolDeskDrawer();
+                                }
+
+                                setTimeout(function() {
+                                    drawer.style.transform = '';
+                                    drawer.style.transition = '';
+                                }, 450);
+                            }, 330);
+                        } else if ($wasOpen) {
+                            drawer.style.transform = '';
+                            setTimeout(function() {
+                                drawer.style.transition = '';
+                            }, 350);
+                        } else {
+                            drawer.style.transform = 'translateX(-110%)';
+
+                            setTimeout(function() {
+                                if (typeof closeSchoolDeskDrawer === 'function') {
+                                    closeSchoolDeskDrawer();
+                                }
+
+                                setTimeout(function() {
+                                    drawer.style.transform = '';
+                                    drawer.style.transition = '';
+                                }, 450);
+                            }, 330);
+                        }
+                    })();
+                    """.trimIndent(),
+                                null
+                            )
+
+                            isDraggingDrawer = false
+                        } else {
+                            view.performClick()
+                        }
+                    }
+                }
+
+                false
+            }
+
+            webView.loadUrl(schoolDeskUrl)
+            webView.postDelayed({
+                webView.evaluateJavascript(
+                    "typeof openSchoolDeskDrawer",
+                    { result ->
+                        Toast.makeText(
+                            this,
+                            "Drawer function: $result",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                )
+            }, 3000)
+
+            onBackPressedDispatcher.addCallback(
+                this,
+                object : OnBackPressedCallback(true) {
+                    override fun handleOnBackPressed() {
+                        val isMarkbooksPage = currentSchoolDeskPage == "markbooks"
+                        webView.evaluateJavascript(
+                            """
+                (function() {
+                    if (
+                        typeof window.schoolDeskHandleStudentFormBack === 'function'
+                    ) {
+                        const formResult =
+                            window.schoolDeskHandleStudentFormBack();
+
+                        if (formResult !== 'no-student-form') {
+                            return formResult;
+                        }
+                    }
+
+                    const profile =
+                        document.getElementById('student-profile-modal');
+
+                    if (profile && profile.classList.contains('active')) {
+                        profile.classList.remove('active');
+
+                        const panel =
+                            document.getElementById('student-documents-panel');
+                        if (panel) panel.hidden = true;
+
+                        const list =
+                            document.getElementById('student-document-list');
+                        if (list) list.replaceChildren();
+
+                        const message =
+                            document.getElementById('student-document-message');
+                        if (message) message.textContent = '';
+
+                        state.currentDocumentStudent = null;
+                        schoolDeskProfileHistory = false;
+
+                        return 'profile-closed';
+                    }
+
+                    if (
+                        document.body.classList.contains('mobile-nav-open')
+                    ) {
+                        document.body.classList.remove('mobile-nav-open');
+
+                        const menuButton =
+                            document.getElementById('mobile-menu-btn');
+
+                        if (menuButton) {
+                            menuButton.setAttribute('aria-expanded', 'false');
+                        }
+
+                        schoolDeskDrawerHistory = false;
+                        return 'drawer-closed';
+                    }
+
+                    if (
+    ${isMarkbooksPage} &&
+    typeof window.markbookHandleBack === 'function'
+) {
+    if (window.markbookHandleBack()) {
+        return 'markbook-handled';
+    }
+}
+
+return 'ready-for-page-back';
+                })();
+                """.trimIndent()
+                        ) { result ->
+                            Toast.makeText(
+                                this@MainActivity,
+                                "Back result: $result",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            if (result == "\"student-form-closed\"") {
+                                return@evaluateJavascript
+                            }
+
+                            if (result == "\"student-form-dirty\"") {
+                                runOnUiThread {
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("Phin sangeh noh?")
+                                        .setMessage("Phim pat dep, Phi kwah ban iehnoh")
+                                        .setNegativeButton("Edit biang", null)
+                                        .setPositiveButton("Kein noh") { _, _ ->
+                                            webView.evaluateJavascript(
+                                                "window.schoolDeskDiscardStudentForm();",
+                                                null
+                                            )
+                                        }
+                                        .show()
+                                }
+                                return@evaluateJavascript
+                            }
+
+                            if (
+                                result == "\"drawer-closed\"" ||
+                                result == "\"profile-closed\""
+                            ) {
+                                return@evaluateJavascript
+                            }
+                            if (result == "\"markbook-handled\"") {
+                                return@evaluateJavascript
+                            }
+
+                            if (currentSchoolDeskPage != "dashboard") {
+                                val parentPage =
+                                    schoolDeskDetailParents.remove(currentSchoolDeskPage)
+
+                                val targetPage = parentPage ?: "dashboard"
+
+                                currentSchoolDeskPage = targetPage
+                                schoolDeskDetailParents.clear()
+
+                                webView.evaluateJavascript(
+                                    "showPage('$targetPage')",
+                                    null
+                                )
+                                return@evaluateJavascript
+                            }
+
+                            val now = SystemClock.elapsedRealtime()
+
+                            if (now - lastBackPressed < 2000) {
+                                finish()
+                            } else {
+                                lastBackPressed = now
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Press Back sa shisien ban exit",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    override fun onDestroy() {
+        if (
+            networkCallbackRegistered &&
+            ::connectivityManager.isInitialized
+        ) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback)
+            } catch (e: Exception) {
+                // Ignore if Android has already unregistered the callback.
+            }
+            networkCallbackRegistered = false
+        }
+        super.onDestroy()
+    }
+}
