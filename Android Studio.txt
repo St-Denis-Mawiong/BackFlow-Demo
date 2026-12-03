@@ -82,6 +82,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var connectivityManager: ConnectivityManager
     private var networkCallbackRegistered = false
     private lateinit var offlineOverlay: FrameLayout
+    private lateinit var loadingOverlay: FrameLayout
     private lateinit var retryButton: android.widget.Button
     private lateinit var retryProgressBar: android.widget.ProgressBar
     private var pageLoadFailed = false
@@ -278,6 +279,53 @@ class MainActivity : AppCompatActivity() {
         return overlay
     }
 
+    private fun createLoadingOverlay(): FrameLayout {
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#173B32"))
+            visibility = View.VISIBLE
+            isClickable = true
+            isFocusable = true
+        }
+
+        val content = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+
+        val progress = android.widget.ProgressBar(this).apply {
+            isIndeterminate = true
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(
+                Color.parseColor("#A88945")
+            )
+        }
+        content.addView(
+            progress,
+            android.widget.LinearLayout.LayoutParams(
+                (40 * resources.displayMetrics.density).toInt(),
+                (40 * resources.displayMetrics.density).toInt()
+            )
+        )
+
+        val message = TextView(this).apply {
+            text = "Loading SchoolDesk..."
+            textSize = 15f
+            setTextColor(Color.parseColor("#E8DDCA"))
+            gravity = Gravity.CENTER
+            setPadding(0, 18, 0, 0)
+        }
+        content.addView(message)
+
+        overlay.addView(
+            content,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER
+            )
+        )
+        return overlay
+    }
+
     private fun createSplashOverlay(): FrameLayout {
 
         val overlay = FrameLayout(this).apply {
@@ -370,7 +418,7 @@ class MainActivity : AppCompatActivity() {
                 visibility = View.INVISIBLE
             }
 
-            rootLayout.setBackgroundColor(Color.parseColor("#E8DDCA"))
+            rootLayout.setBackgroundColor(Color.parseColor("#173B32"))
             rootLayout.addView(
                 webView,
                 0,
@@ -379,6 +427,15 @@ class MainActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             )
+            loadingOverlay = createLoadingOverlay()
+            rootLayout.addView(
+                loadingOverlay,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+
             offlineOverlay = createOfflineOverlay()
             rootLayout.addView(
                 offlineOverlay,
@@ -419,6 +476,7 @@ class MainActivity : AppCompatActivity() {
                         pageLoadFailed = true
                         reconnectReloadInProgress = false
                         setRetryLoading(false)
+                        loadingOverlay.visibility = View.GONE
                         offlineOverlay.visibility = View.VISIBLE
                     }
                 }
@@ -436,6 +494,7 @@ class MainActivity : AppCompatActivity() {
                         pageLoadFailed = true
                         reconnectReloadInProgress = false
                         setRetryLoading(false)
+                        loadingOverlay.visibility = View.GONE
                         offlineOverlay.visibility = View.VISIBLE
                     }
                 }
@@ -478,12 +537,14 @@ class MainActivity : AppCompatActivity() {
                         reconnectReloadInProgress = false
                         setRetryLoading(false)
                         webView.visibility = View.VISIBLE
+                        loadingOverlay.visibility = View.GONE
                         offlineOverlay.visibility = View.GONE
                     } else {
                         pageLoadFailed = true
                         reconnectReloadInProgress = false
                         setRetryLoading(false)
                         webView.visibility = View.INVISIBLE
+                        loadingOverlay.visibility = View.GONE
                         offlineOverlay.visibility = View.VISIBLE
                     }
                 }
