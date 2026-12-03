@@ -98,27 +98,9 @@ class MainActivity : AppCompatActivity() {
             network: Network,
             networkCapabilities: NetworkCapabilities
         ) {
-            val hasInternet =
-                networkCapabilities.hasCapability(
-                    NetworkCapabilities.NET_CAPABILITY_INTERNET
-                ) && networkCapabilities.hasCapability(
-                    NetworkCapabilities.NET_CAPABILITY_VALIDATED
-                )
-
-            if (hasInternet) {
-                runOnUiThread {
-                    if (
-                        ::offlineOverlay.isInitialized &&
-                        ::webView.isInitialized &&
-                        offlineOverlay.visibility == View.VISIBLE &&
-                        !reconnectReloadInProgress
-                    ) {
-                        reconnectReloadInProgress = true
-                        pageLoadFailed = false
-                        webView.loadUrl(schoolDeskUrl)
-                    }
-                }
-            }
+            // Do not reload automatically here.
+            // The Try Again button owns the retry action so its Connecting state
+            // and progress animation are always visible to the user.
         }
 
         override fun onLost(network: Network) {
